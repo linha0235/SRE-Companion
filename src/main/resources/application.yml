@@ -1,0 +1,126 @@
+server:
+  port: 9900
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+file:
+  upload:
+    path: ./uploads
+    allowed-extensions: txt,md
+
+session:
+  storage:
+    path: ./data/sessions
+  max-window-size: 6
+
+intent:
+  enabled: true
+  log-recognition: true
+  ai-ops-keywords: ["告警分析", "根因", "故障分析", "运维报告", "排障", "故障定位"]
+  log-keywords: ["日志", "log", "cls", "错误堆栈", "异常日志"]
+  metrics-keywords: ["prometheus", "指标", "监控", "告警", "cpu", "内存", "磁盘", "响应时间"]
+  docs-keywords: ["文档", "知识库", "流程", "最佳实践", "sop", "手册", "规范"]
+  time-keywords: ["几点", "时间", "日期", "今天几号", "当前时间"]
+
+milvus:
+  host: localhost
+  port: 19530
+  username: ""
+  password: ""
+  database: default
+  timeout: 10000
+
+# Spring AI Alibaba DashScope 配置
+spring:
+  ai:
+    dashscope:
+      api-key: sk-7169a0eee7964644a2f7d8e7e7886643  # 从环境变量读取或使用默认值
+      chat:
+        options:
+          timeout: 180000  # 超时时间180秒（3分钟）
+      retry:
+        max-attempts: 3  # 最大重试次数
+        backoff:
+          initial-interval: 2000  # 初始重试间隔2秒
+          multiplier: 2  # 重试间隔倍数
+          max-interval: 10000  # 最大重试间隔10秒
+    
+    # Spring AI MCP 客户端配置
+    # 如果使用mock数据，请注释这部分内容
+    mcp:
+      client:
+        enabled: true
+        name: tencent-mcp-server
+        version: 1.0.0
+        request-timeout: 60s
+        type: ASYNC
+        sse:
+          connections:
+            tencent-cls:
+              url: https://mcp-api.tencent-cloud.com
+              sse-endpoint: /sse/b8cb733fccc7be54  # 完整的SSE端点路径
+
+# 阿里云 DashScope Embedding API 配置
+dashscope:
+  api:
+    key: sk-7169a0eee7964644a2f7d8e7e7886643  # 从环境变量读取或使用默认值（用于自定义配置）
+  embedding:
+    model: text-embedding-v4  # 阿里云文本向量化模型
+
+# 文档分片配置
+document:
+  chunk:
+    max-size: 800  # 每个分片最大字符数
+    overlap: 100   # 分片之间的重叠字符数
+
+# RAG 配置
+rag:
+  top-k: 3  # 检索返回的最相似文档数量
+  model: "qwen3-max"  # 大语言模型名称
+  hybrid:
+    enabled: true
+    vector-weight: 0.7
+    keyword-weight: 0.3
+    lucene-top-k: 10
+    index-path: ./data/lucene-index
+  rerank:
+    enabled: true
+    top-n: 3
+    vector-weight: 0.7
+    keyword-weight: 0.3
+    min-score: 0.0
+
+# Prometheus 配置
+prometheus:
+  base-url: http://localhost:9090
+  timeout: 10  # 超时时间（秒）
+  mock-enabled: false  # 是否启用 Mock 模式（用于测试）
+
+# CLS 云日志服务配置
+cls:
+  mock-enabled: false  # 是否启用 Mock 模式（用于测试，设为 true 返回与告警关联的模拟日志数据）
+
+# 轻量 Linux 日志监控配置（MVP）
+linux:
+  log-monitor:
+    enabled: false
+    scan-interval-ms: 10000
+    max-alerts: 200
+    startup-tail-lines: 300
+    files:
+      - /var/log/syslog
+      - /var/log/messages
+      - /var/log/auth.log
+      - /var/log/kern.log
+    keywords:
+      - error
+      - failed
+      - panic
+      - oom
+      - out of memory
+      - segfault
+      - denied
+      - critical

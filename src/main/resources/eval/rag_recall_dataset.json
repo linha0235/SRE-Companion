@@ -1,0 +1,23 @@
+[
+  {
+    "query": "Kubernetes Pod 一直 CrashLoopBackOff 怎么排查",
+    "expectedSources": ["k8s_pod_crashloop_troubleshooting.md"]
+  },
+  {
+    "query": "MySQL 主从延迟很高怎么处理",
+    "expectedSources": ["mysql_replication_delay_playbook.md"]
+  },
+  {
+    "query": "Nginx 返回 502 Bad Gateway 常见原因",
+    "expectedSources": ["nginx_502_root_cause.md"]
+  },
+  {
+    "query": "Redis 内存碎片率高如何优化",
+    "expectedSources": ["redis_memory_fragmentation_guide.md"]
+  },
+  {
+    "query": "Prometheus 告警太多如何做降噪",
+    "expectedSources": ["prometheus_alert_tuning_practice.md"]
+  }
+]
+
