@@ -12,7 +12,7 @@
 ### 2. AIOps 智能运维
 基于 AI Agent 的自动化运维系统，采用 Planner-Executor-Replanner 架构，实现告警分析、日志查询、智能诊断和报告生成。
 
-## 🚀 核心特性
+## 核心特性
 
 - ✅ **RAG 问答**: 向量检索 + 多轮对话 + 流式输出
 - ✅ **AIOps 运维**: 智能诊断 + 多 Agent 协作 + 自动报告
@@ -32,7 +32,7 @@
 | DashScope | 2.17.0 | 阿里云 AI 服务 |
 | Milvus | 2.6.10 | 向量数据库 |
 
-## 📦 核心模块
+## 核心模块
 
 ```
 sre-companion/
@@ -57,7 +57,7 @@ sre-companion/
 ```
 
 
-## 📡 核心接口
+##  核心接口
 
 ### 1. 智能问答接口
 
@@ -109,7 +109,7 @@ POST /api/ai_ops
 - `GET /api/log-monitor/alerts?minutes=30&limit=50` - 查询最近告警与摘要
 
 
-## ⚙️ 核心配置
+##  核心配置
 
 ### application.yml
 
@@ -165,7 +165,7 @@ export DASHSCOPE_API_KEY=your-api-key
 ```
 
 
-## 🚀 快速开始
+##  快速开始
 
 ### 1. 环境准备
 
