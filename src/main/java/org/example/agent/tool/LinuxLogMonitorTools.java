@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.service.LinuxLogMonitorService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Component;
 
 /**
@@ -25,7 +25,7 @@ public class LinuxLogMonitorTools {
         this.objectMapper = objectMapper;
     }
 
-    @Tool(description = "Get linux log monitor status, watched files, keyword rules and cache state.")
+    @McpTool(description = "Get linux log monitor status, watched files, keyword rules and cache state.")
     public String getLinuxLogMonitorStatus() {
         try {
             return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(monitorService.getStatus());
@@ -35,10 +35,10 @@ public class LinuxLogMonitorTools {
         }
     }
 
-    @Tool(description = "Query recent linux log alerts by keyword matching. Use this for lightweight incident triage.")
+    @McpTool(description = "Query recent linux log alerts by keyword matching. Use this for lightweight incident triage.")
     public String queryLinuxLogAlerts(
-            @ToolParam(description = "Lookback window in minutes. Default 30.") Integer minutes,
-            @ToolParam(description = "Max records. Default 20.") Integer limit) {
+            @McpToolParam(description = "Lookback window in minutes. Default 30.") Integer minutes,
+            @McpToolParam(description = "Max records. Default 20.") Integer limit) {
         int safeMinutes = minutes == null ? 30 : Math.max(1, minutes);
         int safeLimit = limit == null ? 20 : Math.max(1, limit);
 

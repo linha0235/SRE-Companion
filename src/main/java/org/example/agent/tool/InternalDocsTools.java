@@ -5,8 +5,8 @@ import org.example.service.VectorSearchService;
 import org.example.service.rerank.DocumentReranker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -49,12 +49,12 @@ public class InternalDocsTools {
      * @param query 搜索查询，描述您要查找的信息
      * @return JSON 格式的搜索结果，包含相关文档内容、相似度分数和元数据
      */
-    @Tool(description = "Use this tool to search internal documentation and knowledge base for relevant information. " +
+    @McpTool(description = "Use this tool to search internal documentation and knowledge base for relevant information. " +
             "It performs RAG (Retrieval-Augmented Generation) to find similar documents and extract processing steps. " +
             "This is useful when you need to understand internal procedures, best practices, or step-by-step guides " +
             "stored in the company's documentation.")
     public String queryInternalDocs(
-            @ToolParam(description = "Search query describing what information you are looking for") 
+            @McpToolParam(description = "Search query describing what information you are looking for")
             String query) {
         
 

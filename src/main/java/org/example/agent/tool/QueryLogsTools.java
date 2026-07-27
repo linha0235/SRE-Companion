@@ -5,8 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.Data;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -51,7 +51,7 @@ public class QueryLogsTools {
      * 获取可用的日志主题列表
      * 用于查询前先了解有哪些日志主题可供查询
      */
-    @Tool(description = "Get all available log topics and their descriptions. " +
+    @McpTool(description = "Get all available log topics and their descriptions. " +
             "Call this tool first before querying logs to understand what log topics are available. " +
             "Returns a list of log topics with their names, descriptions, and example queries.")
     public String getAvailableLogTopics() {
@@ -147,7 +147,7 @@ public class QueryLogsTools {
 
     private static final String DEFAULT_REGION = "ap-guangzhou";
     
-    @Tool(description = "Query logs from Cloud Log Service (CLS). " +
+    @McpTool(description = "Query logs from Cloud Log Service (CLS). " +
             "Use this tool to search application logs, system metrics, and other log data. " +
             "IMPORTANT: Before calling this tool, you should call getAvailableLogTopics to understand what log topics are available. " +
             "Available log topics: " +
@@ -159,10 +159,10 @@ public class QueryLogsTools {
             "query (optional, defaults to a curated search if empty), " +
             "limit (optional, default 20, max 100).")
     public String queryLogs(
-            @ToolParam(description = "地域，可选值: ap-guangzhou, ap-shanghai, ap-beijing, ap-chengdu。默认 ap-guangzhou") String region,
-            @ToolParam(description = "日志主题，如 system-metrics, application-logs, database-slow-query, system-events，也支持 CLS TopicId") String logTopic,
-            @ToolParam(description = "查询条件，支持 Lucene 语法，如 level:ERROR OR cpu_usage:>80；为空时返回该主题近 5 条核心日志") String query,
-            @ToolParam(description = "返回日志条数，默认20，最大100") Integer limit) {
+            @McpToolParam(description = "地域，可选值: ap-guangzhou, ap-shanghai, ap-beijing, ap-chengdu。默认 ap-guangzhou") String region,
+            @McpToolParam(description = "日志主题，如 system-metrics, application-logs, database-slow-query, system-events，也支持 CLS TopicId") String logTopic,
+            @McpToolParam(description = "查询条件，支持 Lucene 语法，如 level:ERROR OR cpu_usage:>80；为空时返回该主题近 5 条核心日志") String query,
+            @McpToolParam(description = "返回日志条数，默认20，最大100") Integer limit) {
         
         int actualLimit = (limit == null || limit <= 0) ? 20 : Math.min(limit, 100);
         
