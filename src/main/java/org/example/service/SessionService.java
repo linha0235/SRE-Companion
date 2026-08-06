@@ -4,12 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,13 +22,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * 会话管理服务
+ * 会话管理服务 —— 三级缓存架构
  *
- * <p>支持故障状态追踪与分级压缩：
- * <ul>
- *   <li>无故障 → Token 超阈值时 LLM 摘要压缩</li>
- *   <li>未解决故障 → 拒绝压缩，返回提示信息给用户开新会话</li>
- * </ul>
+ * <p>L1：进程内 ConcurrentHashMap（最快，本实例独享）
+ * <p>L2：Redis（跨实例共享，TTL 自动过期）
+ * <p>L3：文件持久化（兜底，重启不丢）
+ *
+ * <p>Redis 不可用时自动降级为「内存 + 文件」，不影响业务。
+ * 同时支持故障状态追踪与分级压缩。
  */
 @Service
 public class SessionService {
@@ -41,14 +44,31 @@ public class SessionService {
     private final Path storageDir;
     private final int maxWindowSize;
 
+    /** Redis 二级缓存（可选） */
+    private final StringRedisTemplate redisTemplate;
+    private final boolean redisCacheEnabled;
+    private final long redisTtlSeconds;
+    private final String redisKeyPrefix;
+
     public SessionService(
             ObjectMapper objectMapper,
+            StringRedisTemplate redisTemplate,
             @Value("${session.storage.path:./data/sessions}") String storagePath,
-            @Value("${session.max-window-size:6}") int maxWindowSize) {
+            @Value("${session.max-window-size:6}") int maxWindowSize,
+            @Value("${session.cache.enabled:true}") boolean redisCacheEnabled,
+            @Value("${session.cache.ttl-seconds:1800}") long redisTtlSeconds,
+            @Value("${session.cache.key-prefix:sre:session:}") String redisKeyPrefix) {
         this.objectMapper = objectMapper;
+        this.redisTemplate = redisTemplate;
         this.storageDir = Path.of(storagePath);
         this.maxWindowSize = Math.max(1, maxWindowSize);
+        this.redisCacheEnabled = redisCacheEnabled;
+        this.redisTtlSeconds = redisTtlSeconds;
+        this.redisKeyPrefix = redisKeyPrefix;
         initStorageDir();
+        if (redisCacheEnabled) {
+            logger.info("会话 Redis 二级缓存已启用，keyPrefix={}, ttl={}s", redisKeyPrefix, redisTtlSeconds);
+        }
     }
 
     // ==================== 公开 API ====================
@@ -120,10 +140,6 @@ public class SessionService {
 
     /**
      * 标记会话存在未解决故障
-     *
-     * @param sessionId 会话 ID
-     * @param faultDescription 故障描述
-     * @param traceId 当前 Trace ID
      */
     public void markFault(String sessionId, String faultDescription, String traceId) {
         SessionState state = getOrCreateState(normalizeSessionId(sessionId));
@@ -189,7 +205,7 @@ public class SessionService {
 
         SessionState state = sessions.get(sessionId);
         if (state == null) {
-            Optional<SessionState> loaded = loadFromDisk(sessionId);
+            Optional<SessionState> loaded = loadState(sessionId);
             if (loaded.isEmpty()) {
                 return false;
             }
@@ -203,6 +219,7 @@ public class SessionService {
             state.faultDescription = null;
             state.faultTraceId = null;
             persist(state);
+            evictFromCache(state.sessionId);
             sessions.remove(sessionId);
             logger.info("会话已清除: {}", sessionId);
             return true;
@@ -218,7 +235,7 @@ public class SessionService {
 
         SessionState state = sessions.get(sessionId);
         if (state == null) {
-            Optional<SessionState> loaded = loadFromDisk(sessionId);
+            Optional<SessionState> loaded = loadState(sessionId);
             if (loaded.isEmpty()) return Optional.empty();
             state = sessions.computeIfAbsent(sessionId, key -> loaded.get());
         }
@@ -265,16 +282,135 @@ public class SessionService {
                 state.faultTraceId != null ? state.faultTraceId : "N/A");
     }
 
-    // ==================== 持久化 ====================
+    // ==================== 三级缓存读写 ====================
 
+    /**
+     * 三级读取：L1 内存 → L2 Redis → L3 文件
+     */
     private SessionState getOrCreateState(String sessionId) {
         SessionState cached = sessions.get(sessionId);
         if (cached != null) {
             return cached;
         }
         return sessions.computeIfAbsent(sessionId, key ->
-                loadFromDisk(key).orElseGet(() -> new SessionState(key, System.currentTimeMillis(), new ArrayList<>())));
+                loadState(key).orElseGet(() -> new SessionState(key, System.currentTimeMillis(), new ArrayList<>())));
     }
+
+    /**
+     * 按 L2 Redis → L3 文件 顺序加载，命中后写回上级缓存
+     */
+    private Optional<SessionState> loadState(String sessionId) {
+        // L2: Redis
+        Optional<SessionState> fromRedis = loadFromRedis(sessionId);
+        if (fromRedis.isPresent()) {
+            logger.debug("会话 {} 命中 Redis 缓存", sessionId);
+            return fromRedis;
+        }
+
+        // L3: 文件
+        Optional<SessionState> fromDisk = loadFromDisk(sessionId);
+        if (fromDisk.isPresent()) {
+            logger.debug("会话 {} 命中文件存储", sessionId);
+            writeToRedis(fromDisk.get());
+            return fromDisk;
+        }
+
+        return Optional.empty();
+    }
+
+    /**
+     * 三级写入：L1 内存（由调用方维护） + L2 Redis（TTL）+ L3 文件
+     */
+    private void persist(SessionState state) {
+        writeToRedis(state);
+
+        PersistedSession persisted = new PersistedSession();
+        persisted.sessionId = state.sessionId;
+        persisted.createTime = state.createTime;
+        persisted.messageHistory = new ArrayList<>(state.messageHistory);
+        persisted.faultResolved = state.faultResolved;
+        persisted.faultDescription = state.faultDescription;
+        persisted.faultTraceId = state.faultTraceId;
+
+        Path targetFile = getSessionFilePath(state.sessionId);
+        Path tempFile = targetFile.resolveSibling(targetFile.getFileName() + ".tmp");
+
+        try {
+            objectMapper.writeValue(tempFile.toFile(), persisted);
+            Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            logger.error("持久化会话失败: {}", state.sessionId, e);
+            try {
+                Files.deleteIfExists(tempFile);
+            } catch (IOException ignored) {
+                logger.warn("清理会话临时文件失败: {}", tempFile);
+            }
+        }
+    }
+
+    // ==================== Redis 缓存操作（容错，挂了降级） ====================
+
+    private String redisKey(String sessionId) {
+        return redisKeyPrefix + sanitizeSessionId(sessionId);
+    }
+
+    private void writeToRedis(SessionState state) {
+        if (!redisCacheEnabled) return;
+        try {
+            PersistedSession persisted = new PersistedSession();
+            persisted.sessionId = state.sessionId;
+            persisted.createTime = state.createTime;
+            persisted.messageHistory = new ArrayList<>(state.messageHistory);
+            persisted.faultResolved = state.faultResolved;
+            persisted.faultDescription = state.faultDescription;
+            persisted.faultTraceId = state.faultTraceId;
+
+            String json = objectMapper.writeValueAsString(persisted);
+            redisTemplate.opsForValue().set(redisKey(state.sessionId), json, Duration.ofSeconds(redisTtlSeconds));
+            logger.debug("会话 {} 写入 Redis，TTL {}s", state.sessionId, redisTtlSeconds);
+        } catch (Exception e) {
+            logger.warn("会话 {} 写入 Redis 失败（降级为文件存储）: {}", state.sessionId, e.getMessage());
+        }
+    }
+
+    private Optional<SessionState> loadFromRedis(String sessionId) {
+        if (!redisCacheEnabled) return Optional.empty();
+        try {
+            String json = redisTemplate.opsForValue().get(redisKey(sessionId));
+            if (json == null || json.isBlank()) {
+                return Optional.empty();
+            }
+            PersistedSession persisted = objectMapper.readValue(json, PersistedSession.class);
+            if (persisted.sessionId == null || persisted.sessionId.isBlank()) {
+                return Optional.empty();
+            }
+
+            SessionState state = new SessionState(
+                    persisted.sessionId,
+                    persisted.createTime > 0 ? persisted.createTime : System.currentTimeMillis(),
+                    persisted.messageHistory != null ? new ArrayList<>(persisted.messageHistory) : new ArrayList<>());
+            state.faultResolved = persisted.faultResolved;
+            state.faultDescription = persisted.faultDescription;
+            state.faultTraceId = persisted.faultTraceId;
+            return Optional.of(state);
+        } catch (Exception e) {
+            logger.warn("会话 {} 读取 Redis 失败（降级为文件存储）: {}", sessionId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private void evictFromCache(String sessionId) {
+        if (redisCacheEnabled) {
+            try {
+                redisTemplate.delete(redisKey(sessionId));
+                logger.debug("会话 {} 已从 Redis 删除", sessionId);
+            } catch (Exception e) {
+                logger.warn("会话 {} 删除 Redis key 失败: {}", sessionId, e.getMessage());
+            }
+        }
+    }
+
+    // ==================== 文件持久化 ====================
 
     private Optional<SessionState> loadFromDisk(String sessionId) {
         Path sessionFile = getSessionFilePath(sessionId);
@@ -298,31 +434,6 @@ public class SessionService {
         } catch (IOException e) {
             logger.error("加载会话文件失败: {}", sessionFile, e);
             return Optional.empty();
-        }
-    }
-
-    private void persist(SessionState state) {
-        PersistedSession persisted = new PersistedSession();
-        persisted.sessionId = state.sessionId;
-        persisted.createTime = state.createTime;
-        persisted.messageHistory = new ArrayList<>(state.messageHistory);
-        persisted.faultResolved = state.faultResolved;
-        persisted.faultDescription = state.faultDescription;
-        persisted.faultTraceId = state.faultTraceId;
-
-        Path targetFile = getSessionFilePath(state.sessionId);
-        Path tempFile = targetFile.resolveSibling(targetFile.getFileName() + ".tmp");
-
-        try {
-            objectMapper.writeValue(tempFile.toFile(), persisted);
-            Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException e) {
-            logger.error("持久化会话失败: {}", state.sessionId, e);
-            try {
-                Files.deleteIfExists(tempFile);
-            } catch (IOException ignored) {
-                logger.warn("清理会话临时文件失败: {}", tempFile);
-            }
         }
     }
 
